@@ -64,7 +64,7 @@ type NodeResultRow = {
 };
 
 export const runStore = {
-  createRunningRun(run: WorkflowRun): void {
+  createQueuedRun(run: WorkflowRun): void {
     try {
       getDb()
         .prepare(
@@ -81,7 +81,7 @@ export const runStore = {
         .run({
           id: run.id,
           workflow_id: run.workflowId,
-          status: "running",
+          status: "queued",
           input_json: toJsonText(run.input),
           output_json: null,
           error_code: null,
@@ -91,6 +91,27 @@ export const runStore = {
         });
     } catch (error) {
       throw new PersistenceError("Failed to create workflow run", error);
+    }
+  },
+
+  markRunRunning(id: string): boolean {
+    try {
+      const result = getDb()
+        .prepare(
+          `
+            UPDATE workflow_runs
+            SET status = 'running'
+            WHERE id = ? AND status = 'queued'
+          `,
+        )
+        .run(id);
+
+      return Number(result.changes) > 0;
+    } catch (error) {
+      throw new PersistenceError(
+        "Failed to mark workflow run as running",
+        error,
+      );
     }
   },
 
@@ -246,13 +267,13 @@ export const runStore = {
     return mapRunDetail(row, nodeRows);
   },
 
-  countRunningRuns(): number {
+  countIncompleteRuns(): number {
     const row = getDb()
       .prepare(
         `
           SELECT COUNT(*) AS count
           FROM workflow_runs
-          WHERE status = 'running'
+          WHERE status IN ('queued', 'running')
         `,
       )
       .get() as { count: number };
@@ -261,8 +282,8 @@ export const runStore = {
   },
 };
 
-export function warnAboutStaleRunningRuns(): void {
-  const count = runStore.countRunningRuns();
+export function warnAboutIncompleteRuns(): void {
+  const count = runStore.countIncompleteRuns();
 
   if (count > 0) {
     logger.warn(
@@ -374,7 +395,12 @@ function mapNodeResult(row: NodeResultRow): NodeExecutionResultDetail {
 }
 
 function parseRunStatus(value: string): WorkflowRunStatus {
-  if (value === "running" || value === "completed" || value === "failed") {
+  if (
+    value === "queued" ||
+    value === "running" ||
+    value === "completed" ||
+    value === "failed"
+  ) {
     return value;
   }
 

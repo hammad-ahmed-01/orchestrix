@@ -1,6 +1,6 @@
 # Orchestration Engine — Project Plan
 
-Current foundation: V0.1 synchronous persistent workflow engine.
+Current foundation: V0.2 in-process background workflow execution.
 
 ## Purpose
 
@@ -54,7 +54,7 @@ The project should gradually explore:
 
 Represent workflows using nodes and relationships between nodes.
 
-A workflow can now be described as a directed graph, validated, and stored in SQLite. Basic synchronous execution also exists inside the API process, including HTTP actions, conditional branching, and persistent run history.
+A workflow can now be described as a directed graph, validated, and stored in SQLite. Runs are accepted by the API, queued in process, and executed by a single in-process worker, including HTTP actions, conditional branching, and persistent run history.
 
 Possible node categories may eventually include:
 
@@ -71,7 +71,7 @@ Possible node categories may eventually include:
 
 Build the logic responsible for interpreting workflow definitions and executing them.
 
-Synchronous in-process execution is the current starting point, now including HTTP calls and conditional path selection. Background work, durability, and distributed execution remain future concerns.
+Execution now happens in the background inside the API process. A run is accepted immediately, queued in memory, and processed by one worker. Durability, retries, and distributed execution remain future concerns.
 
 Important concepts include:
 

@@ -1,4 +1,4 @@
-export type WorkflowRunStatus = "running" | "completed" | "failed";
+export type WorkflowRunStatus = "queued" | "running" | "completed" | "failed";
 
 export type NodeExecutionStatus = "completed" | "failed" | "skipped";
 

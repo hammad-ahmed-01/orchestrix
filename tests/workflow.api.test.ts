@@ -2,7 +2,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
-import { resetDatabase } from "../src/database/database.js";
+import { resetExecutionState } from "./run-helpers.js";
 
 let baseUrl = "";
 let closeServer: () => Promise<void> = async () => {};
@@ -17,8 +17,8 @@ afterAll(async () => {
   await closeServer();
 });
 
-beforeEach(() => {
-  resetDatabase();
+beforeEach(async () => {
+  await resetExecutionState();
 });
 
 describe("workflow API", () => {

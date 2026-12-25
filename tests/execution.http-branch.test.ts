@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
-import { resetDatabase } from "../src/database/database.js";
+import { acceptAndWaitForRun, resetExecutionState } from "./run-helpers.js";
 
 let appBaseUrl = "";
 let closeApp: () => Promise<void> = async () => {};
@@ -24,8 +24,8 @@ afterAll(async () => {
   await closeTestApi();
 });
 
-beforeEach(() => {
-  resetDatabase();
+beforeEach(async () => {
+  await resetExecutionState();
 });
 
 describe("HTTP and conditional execution", () => {
@@ -49,7 +49,7 @@ describe("HTTP and conditional execution", () => {
 
     const run = await runWorkflow(workflowId, { input: {} });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "completed",
       output: {
@@ -95,7 +95,7 @@ describe("HTTP and conditional execution", () => {
       },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "completed",
       output: {
@@ -136,7 +136,7 @@ describe("HTTP and conditional execution", () => {
       input: { companyId: "acme" },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "completed",
       output: {
@@ -169,7 +169,7 @@ describe("HTTP and conditional execution", () => {
 
     const run = await runWorkflow(workflowId, { input: {} });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "failed",
       error: {
@@ -208,7 +208,7 @@ describe("HTTP and conditional execution", () => {
 
     const run = await runWorkflow(workflowId, { input: {} });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "failed",
       nodeResults: [
@@ -267,7 +267,7 @@ describe("HTTP and conditional execution", () => {
       input: { companyId: "acme" },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "completed",
       output: { segment: "enterprise" },
@@ -292,7 +292,7 @@ describe("HTTP and conditional execution", () => {
       input: { companyId: "small" },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "completed",
       output: { segment: "smb" },
@@ -332,7 +332,7 @@ describe("HTTP and conditional execution", () => {
 
     const run = await runWorkflow(workflowId, { input: {} });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "failed",
       nodeResults: [
@@ -382,7 +382,7 @@ describe("HTTP and conditional execution", () => {
       input: { companyId: "acme" },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(readNodeIds(run.body)).toEqual([
       "start",
       "fetch-company",
@@ -506,7 +506,7 @@ async function runCondition(
   input: Record<string, unknown>,
 ): Promise<boolean> {
   const run = await runWorkflow(workflowId, { input });
-  expect(run.status).toBe(200);
+  expect(run.status).toBe(202);
 
   if (!isRecord(run.body) || !Array.isArray(run.body.nodeResults)) {
     throw new Error("Expected node results.");
@@ -555,15 +555,11 @@ async function runWorkflow(
   workflowId: string,
   body: unknown,
 ): Promise<{ status: number; body: unknown }> {
-  const response = await fetch(`${appBaseUrl}/workflows/${workflowId}/run`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const result = await acceptAndWaitForRun(appBaseUrl, workflowId, body);
 
   return {
-    status: response.status,
-    body: await response.json(),
+    status: result.status,
+    body: result.body,
   };
 }
 

@@ -2,7 +2,11 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
-import { resetDatabase } from "../src/database/database.js";
+import {
+  acceptAndWaitForRun,
+  resetExecutionState,
+  waitForHttpRun,
+} from "./run-helpers.js";
 
 let baseUrl = "";
 let closeServer: () => Promise<void> = async () => {};
@@ -17,8 +21,8 @@ afterAll(async () => {
   await closeServer();
 });
 
-beforeEach(() => {
-  resetDatabase();
+beforeEach(async () => {
+  await resetExecutionState();
 });
 
 describe("workflow execution API", () => {
@@ -33,7 +37,7 @@ describe("workflow execution API", () => {
       input: { requestedBy: "developer" },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       workflowId,
       status: "completed",
@@ -76,7 +80,7 @@ describe("workflow execution API", () => {
       input: { requestedBy: "developer" },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "completed",
       input: { requestedBy: "developer" },
@@ -131,7 +135,7 @@ describe("workflow execution API", () => {
 
     const run = await runWorkflow(workflowId, { input: {} });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(readNodeIds(run.body)).toEqual(["start", "first", "second"]);
     expect(run.body).toMatchObject({
       status: "completed",
@@ -167,7 +171,7 @@ describe("workflow execution API", () => {
       input: { seed: true },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(readNodeIds(run.body)).toEqual(["a", "b", "c"]);
     expect(run.body).toMatchObject({
       status: "completed",
@@ -197,7 +201,7 @@ describe("workflow execution API", () => {
       input: { customer: "Acme" },
     });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "completed",
       nodeResults: [
@@ -240,7 +244,7 @@ describe("workflow execution API", () => {
 
     const run = await runWorkflow(workflowId, { input: {} });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(readNodeIds(run.body)).toEqual(["start", "branch-a", "branch-b"]);
     expect(run.body).toMatchObject({
       status: "completed",
@@ -268,7 +272,7 @@ describe("workflow execution API", () => {
 
     const run = await runWorkflow(workflowId, { input: {} });
 
-    expect(run.status).toBe(200);
+    expect(run.status).toBe(202);
     expect(run.body).toMatchObject({
       status: "failed",
       error: {
@@ -325,8 +329,19 @@ describe("workflow execution API", () => {
       body: JSON.stringify({}),
     });
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
+    expect(response.status).toBe(202);
+    const accepted: unknown = await response.json();
+
+    if (!isRecord(accepted) || typeof accepted.id !== "string") {
+      throw new Error("Expected an accepted run id.");
+    }
+
+    expect(accepted).toMatchObject({
+      status: "queued",
+      input: {},
+    });
+
+    expect(await waitForHttpRun(baseUrl, accepted.id)).toMatchObject({
       status: "completed",
       input: {},
       output: {},
@@ -355,15 +370,11 @@ async function runWorkflow(
   workflowId: string,
   body: unknown,
 ): Promise<{ status: number; body: unknown }> {
-  const response = await fetch(`${baseUrl}/workflows/${workflowId}/run`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const result = await acceptAndWaitForRun(baseUrl, workflowId, body);
 
   return {
-    status: response.status,
-    body: await response.json(),
+    status: result.status,
+    body: result.body,
   };
 }
 

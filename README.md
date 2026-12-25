@@ -2,9 +2,9 @@
 
 > A workflow orchestration engine being built incrementally to explore execution engines, durable workflows, distributed systems, AI orchestration, and high-scale backend engineering.
 
-V0.1 intentionally uses a synchronous, single-process architecture with SQLite persistence through Node's built-in `node:sqlite` module and explicit SQL. New infrastructure is added only when a concrete limitation justifies it.
+V0.2 keeps a single Node.js process and SQLite persistence, but workflow runs no longer occupy the HTTP request. The API accepts a run, an in-process queue holds it, and one in-process worker executes it. Redis, BullMQ, and separate worker processes are still deferred until coordination actually requires them.
 
-## Current V0.1 Capabilities
+## Current V0.2 Capabilities
 
 - Workflow graph definitions
 - DAG validation
@@ -17,7 +17,9 @@ V0.1 intentionally uses a synchronous, single-process architecture with SQLite p
 - Conditional branching
 - Workflow input
 - Previous-node output resolution
-- Synchronous execution
+- Asynchronous run acceptance
+- In-process run queue
+- Single in-process worker
 - Node-level execution state
 - Persistent workflow runs
 - Run history
@@ -40,17 +42,19 @@ V0.1 intentionally uses a synchronous, single-process architecture with SQLite p
             │                               │
             ▼                               ▼
    ┌─────────────────┐             ┌─────────────────┐
-   │ Workflow Service│             │Execution Service│
+   │ Workflow Service│             │  Accept Run     │
    └────────┬────────┘             └────────┬────────┘
             │                               │
-            │                       ┌───────┴─────────┐
-            │                       │ Node Executors  │
-            │                       │                 │
-            │                       │ Trigger         │
-            │                       │ Action          │
-            │                       │ HTTP            │
-            │                       │ Condition       │
-            │                       └───────┬─────────┘
+            │                               ▼
+            │                      ┌─────────────────┐
+            │                      │ In-process Queue│
+            │                      └────────┬────────┘
+            │                               │
+            │                               ▼
+            │                      ┌─────────────────┐
+            │                      │ In-process Worker│
+            │                      │ Node Executors  │
+            │                      └────────┬────────┘
             │                               │
             └───────────────┬───────────────┘
                             ▼
@@ -63,27 +67,32 @@ V0.1 intentionally uses a synchronous, single-process architecture with SQLite p
                     └───────────────┘
 ```
 
-More detail is in [docs/architecture-v0.1.md](docs/architecture-v0.1.md).
+More detail is in [docs/architecture-v0.2.md](docs/architecture-v0.2.md). The earlier synchronous design is recorded in [docs/architecture-v0.1.md](docs/architecture-v0.1.md).
 
-## Why It Is Still Synchronous
+## Why Execution Moved Off the Request
 
-V0.1 executes workflows synchronously inside the API process because the current scope does not yet justify background infrastructure.
+V0.1 ran the whole graph inside `POST /workflows/:id/run`. That was enough while workflows were small, but a slow HTTP chain held the API request open for the entire run.
 
-That creates known limitations:
+V0.2 changes that contract:
 
-- Long workflows occupy the API process
-- Execution does not survive process termination mid-run
-- There are no retries
-- There is no worker isolation
-- There is no horizontal execution scaling
+1. `POST /workflows/:id/run` validates the workflow, stores a `queued` run, and returns `202 Accepted`
+2. The run id is placed on an in-process queue
+3. One worker marks the run `running` and executes the graph
+4. The client polls `GET /runs/:id` for progress and the final result
 
-Persistent history is not the same as durable execution. Runs and node results are stored in SQLite, but incomplete `running` rows are not automatically resumed after a crash.
+The queue is in memory. It coordinates work inside this process. It is not durable broker infrastructure.
 
-## V0.1 Limitations
+## Persistent history ≠ durable execution
+
+Runs and node results are still written to SQLite as execution progresses. That creates useful history and crash visibility.
+
+It does not mean interrupted runs resume. If the process stops while a run is `queued` or `running`, V0.2 leaves that row as incomplete history. Startup logs a warning. Automatic recovery belongs to a later durable-execution stage.
+
+## V0.2 Limitations
 
 - Single Node.js process
-- Synchronous execution
-- No background workers
+- In-memory queue
+- One in-process worker
 - No retries
 - No scheduling
 - No workflow resume after crash
@@ -171,6 +180,20 @@ Action  Action
 }
 ```
 
+Start a run:
+
+```http
+POST /workflows/:id/run
+```
+
+```json
+{
+  "input": { "companyId": "123" }
+}
+```
+
+The response is `202` with a `queued` run. Poll `GET /runs/:id` until the status is `completed` or `failed`.
+
 ## API
 
 ```text
@@ -191,7 +214,7 @@ GET    /runs/:id
 - `POST /workflows` — create a workflow definition
 - `GET /workflows` — list workflows
 - `GET /workflows/:id` — get one workflow definition
-- `POST /workflows/:id/run` — execute a workflow synchronously
+- `POST /workflows/:id/run` — accept a workflow run and return `202`
 - `GET /workflows/:id/runs` — list runs for one workflow
 - `GET /runs` — list recent runs
 - `GET /runs/:id` — get one run with node results
@@ -230,7 +253,7 @@ npm run build
 
 ## Engineering Approach
 
-The V0.1 path was deliberate:
+The path so far was deliberate:
 
 ```text
 Basic Node service
@@ -242,6 +265,8 @@ Synchronous execution
 HTTP + branching
        ↓
 Persistent workflows and execution history
+       ↓
+Background execution inside the same process
 ```
 
-The next natural limitation is visible: long-running workflows still execute inside the API process. That problem is intentionally left for a later stage.
+The next natural limitations are retries, crash recovery, and what happens when one in-process worker is no longer enough.

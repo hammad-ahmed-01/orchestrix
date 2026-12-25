@@ -16,14 +16,56 @@ import type { NodeExecutionResult, WorkflowRun } from "./execution.types.js";
 import { getNodeExecutor } from "./node-executors/index.js";
 import { runStore } from "./run.store.js";
 
-export async function runWorkflow(
+export function acceptWorkflowRun(
   workflowId: string,
   request: RunWorkflowInput,
-): Promise<WorkflowRun> {
+): WorkflowRun {
   const workflow = getWorkflow(workflowId);
   const startedAt = new Date().toISOString();
-  const runId = randomUUID();
-  const context = createExecutionContext(request.input);
+  const run: WorkflowRun = {
+    id: randomUUID(),
+    workflowId: workflow.id,
+    status: "queued",
+    input: request.input,
+    nodeResults: [],
+    startedAt,
+  };
+
+  runStore.createQueuedRun(run);
+
+  logger.info(
+    { workflowId: workflow.id, runId: run.id },
+    "Workflow run queued",
+  );
+
+  return run;
+}
+
+export async function executeAcceptedRun(runId: string): Promise<void> {
+  const stored = runStore.findById(runId);
+
+  if (stored === undefined) {
+    logger.error({ runId }, "Queued workflow run was not found");
+    return;
+  }
+
+  if (stored.status !== "queued") {
+    logger.warn(
+      { runId, status: stored.status },
+      "Skipping workflow run that is not queued",
+    );
+    return;
+  }
+
+  const markedRunning = runStore.markRunRunning(runId);
+
+  if (!markedRunning) {
+    logger.warn({ runId }, "Workflow run could not be marked as running");
+    return;
+  }
+
+  const workflow = getWorkflow(stored.workflowId);
+  const context = createExecutionContext(stored.input);
   const nodeResults: NodeExecutionResult[] = [];
   const nodesById = new Map(
     workflow.nodes.map((node) => [node.id, node] as const),
@@ -32,18 +74,19 @@ export async function runWorkflow(
   const traversal = createExecutionTraversal(workflow);
   let executionOrder = 0;
 
-  logger.info({ workflowId: workflow.id, runId }, "Workflow run started");
-
   const run: WorkflowRun = {
-    id: runId,
-    workflowId: workflow.id,
+    id: stored.id,
+    workflowId: stored.workflowId,
     status: "running",
-    input: request.input,
+    input: stored.input,
     nodeResults,
-    startedAt,
+    startedAt: stored.startedAt,
   };
 
-  runStore.createRunningRun(run);
+  logger.info(
+    { workflowId: workflow.id, runId: run.id },
+    "Workflow run started",
+  );
 
   let readyNodeIds = traversal.getReadyNodeIds();
 
@@ -52,11 +95,12 @@ export async function runWorkflow(
       const node = nodesById.get(nodeId);
 
       if (node === undefined) {
-        return failRun(
+        failRun(
           run,
           "NODE_NOT_FOUND",
           `Workflow node "${nodeId}" was not found`,
         );
+        return;
       }
 
       executionOrder += 1;
@@ -72,11 +116,12 @@ export async function runWorkflow(
           nodeResults,
           executionOrder,
         );
-        return failRun(
+        failRun(
           run,
           "NODE_EXECUTION_FAILED",
           `Failed to execute node ${node.id}`,
         );
+        return;
       }
 
       completedNodeIds.add(node.id);
@@ -92,13 +137,7 @@ export async function runWorkflow(
     readyNodeIds = traversal.getReadyNodeIds();
   }
 
-  persistSkippedResults(
-    run,
-    traversal,
-    nodesById,
-    nodeResults,
-    executionOrder,
-  );
+  persistSkippedResults(run, traversal, nodesById, nodeResults, executionOrder);
 
   run.status = "completed";
   run.output = buildWorkflowOutput(workflow, context, completedNodeIds);
@@ -108,13 +147,11 @@ export async function runWorkflow(
   logger.info(
     {
       workflowId: workflow.id,
-      runId,
+      runId: run.id,
       durationMs: calculateDurationMs(run.startedAt, run.completedAt),
     },
     "Workflow run completed",
   );
-
-  return run;
 }
 
 async function executeNode(

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { parseRunWorkflowBody } from "../execution/execution.schema.js";
-import { runWorkflow } from "../execution/execution.service.js";
+import { acceptWorkflowRun } from "../execution/execution.service.js";
+import { enqueueRun } from "../execution/run.queue.js";
 import { listRunsForWorkflow } from "../execution/run.service.js";
 import { WorkflowNotFoundError } from "./workflow.errors.js";
 import { parseCreateWorkflowBody } from "./workflow.schema.js";
@@ -29,13 +30,14 @@ workflowRouter.get("/workflows", (_req, res, next) => {
   }
 });
 
-workflowRouter.post("/workflows/:id/run", async (req, res, next) => {
+workflowRouter.post("/workflows/:id/run", (req, res, next) => {
   try {
-    const run = await runWorkflow(
+    const run = acceptWorkflowRun(
       readWorkflowId(req.params.id),
       parseRunWorkflowBody(req.body as unknown),
     );
-    res.status(200).json(run);
+    enqueueRun(run.id);
+    res.status(202).json(run);
   } catch (error) {
     next(error);
   }

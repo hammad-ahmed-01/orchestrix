@@ -5,15 +5,17 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
-import {
-  closeDatabase,
-  initDatabase,
-  resetDatabase,
-} from "../src/database/database.js";
+import { closeDatabase, initDatabase } from "../src/database/database.js";
 import { createWorkflow } from "../src/workflows/workflow.service.js";
 import { workflowStore } from "../src/workflows/workflow.store.js";
-import { runWorkflow } from "../src/execution/execution.service.js";
+import { acceptWorkflowRun } from "../src/execution/execution.service.js";
+import {
+  enqueueRun,
+  waitForRunWorkerIdle,
+} from "../src/execution/run.queue.js";
 import { runStore } from "../src/execution/run.store.js";
+import type { WorkflowRunDetail } from "../src/execution/run.store.js";
+import { resetExecutionState } from "./run-helpers.js";
 
 let baseUrl = "";
 let closeServer: () => Promise<void> = async () => {};
@@ -28,8 +30,8 @@ afterAll(async () => {
   await closeServer();
 });
 
-beforeEach(() => {
-  resetDatabase();
+beforeEach(async () => {
+  await resetExecutionState();
 });
 
 describe("workflow and run persistence", () => {
@@ -304,6 +306,23 @@ describe("workflow and run persistence", () => {
     expect(runs).toHaveLength(1);
   });
 });
+
+async function runWorkflow(
+  workflowId: string,
+  request: { input: Record<string, unknown> },
+): Promise<WorkflowRunDetail> {
+  const accepted = acceptWorkflowRun(workflowId, request);
+  enqueueRun(accepted.id);
+  await waitForRunWorkerIdle();
+
+  const stored = runStore.findById(accepted.id);
+
+  if (stored === undefined) {
+    throw new Error("Expected the completed run to be persisted.");
+  }
+
+  return stored;
+}
 
 function listen(app: ReturnType<typeof createApp>): Promise<{
   url: string;

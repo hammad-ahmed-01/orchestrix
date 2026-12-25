@@ -3,6 +3,10 @@ import {
   version as initialVersion,
   sql as initialSql,
 } from "./migrations/001_initial.js";
+import {
+  version as queuedRunsVersion,
+  sql as queuedRunsSql,
+} from "./migrations/002_queued_runs.js";
 
 type Migration = {
   version: number;
@@ -13,6 +17,10 @@ const migrations: Migration[] = [
   {
     version: initialVersion,
     sql: initialSql,
+  },
+  {
+    version: queuedRunsVersion,
+    sql: queuedRunsSql,
   },
 ];
 
@@ -46,6 +54,8 @@ export function applyMigrations(db: DatabaseSync): void {
       continue;
     }
 
+    // Table rebuilds need foreign keys disabled outside a transaction.
+    db.exec("PRAGMA foreign_keys = OFF;");
     db.exec("BEGIN");
 
     try {
@@ -55,6 +65,8 @@ export function applyMigrations(db: DatabaseSync): void {
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON;");
     }
   }
 }
